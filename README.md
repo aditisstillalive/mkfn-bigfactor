@@ -17,7 +17,8 @@ standard library.
    product shows such a factor;
 2. a deterministic Miller–Rabin test: bases 2, 3, 5, 7 below 3,215,031,751, else
    the seven-base set proven for every n < 2^64;
-3. a perfect-square check, then Hart's one-line factoring with 32 multipliers,
+3. a perfect-square check, then Hart's one-line factoring with the 23 multipliers
+   up to 32 that can work for odd n (none that is 2 mod 4, and not 4),
    which splits close primes and the (k+1)(ck+1) shapes of strong pseudoprimes
    in a few `isqrt` calls;
 4. Pollard's rho with Brent's cycle search for what is left, **batched across

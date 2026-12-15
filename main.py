@@ -20,8 +20,10 @@ for _p in SMALL_PRIMES:
     PRIMORIAL *= _p
 # Rho walks run together, this many numbers to one product modulus.
 GROUP = 8
-# Multipliers Hart's one-line factoring tries before rho.
-HART_TRIES = 32
+# Multipliers Hart's one-line factoring tries before rho, up to 32. For odd n
+# no i = 2 mod 4 can work (a difference of squares is never 2 mod 4), and
+# i = 4 finds only what i = 1 does.
+HART_MULTS = tuple(i for i in range(1, 33) if i % 4 != 2 and i != 4)
 
 # Miller-Rabin bases proven to decide every n < 2^64 (Jim Sinclair).
 MR_BASES = (2, 325, 9375, 28178, 450775, 9780504, 1795265022)
@@ -95,11 +97,9 @@ def hart(n):
     (k+1)(3k+1) shapes of strong pseudoprimes at i = 8, 12 in one step each,
     where rho would walk tens of thousands of steps.
     """
-    for i in range(1, HART_TRIES + 1):
+    for i in HART_MULTS:
         ni = n * i
-        s = isqrt(ni)
-        if s * s != ni:
-            s += 1
+        s = isqrt(ni - 1) + 1  # ceil(sqrt(ni)), one square fewer
         m = s * s - ni
         t = isqrt(m)
         if t * t == m:

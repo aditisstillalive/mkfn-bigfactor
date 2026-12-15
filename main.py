@@ -20,6 +20,8 @@ for _p in SMALL_PRIMES:
     PRIMORIAL *= _p
 # Rho walks run together, this many numbers to one product modulus.
 GROUP = 8
+# Multipliers Hart's one-line factoring tries before rho.
+HART_TRIES = 32
 
 # Miller-Rabin bases proven to decide every n < 2^64 (Jim Sinclair).
 MR_BASES = (2, 325, 9375, 28178, 450775, 9780504, 1795265022)
@@ -83,6 +85,28 @@ def rho(n, c=1):
         if g != n:
             return g
         c += 1
+
+
+def hart(n):
+    """A divisor of n if its primes are near a small ratio a:b (else 0).
+
+    s = ceil(sqrt(i*n)); if s^2 - i*n is a square t^2 then gcd(s - t, n)
+    splits n. This finds close primes at i = 1 and the (k+1)(2k+1),
+    (k+1)(3k+1) shapes of strong pseudoprimes at i = 8, 12 in one step each,
+    where rho would walk tens of thousands of steps.
+    """
+    for i in range(1, HART_TRIES + 1):
+        ni = n * i
+        s = isqrt(ni)
+        if s * s != ni:
+            s += 1
+        m = s * s - ni
+        t = isqrt(m)
+        if t * t == m:
+            g = gcd(s - t, n)
+            if 1 < g < n:
+                return g
+    return 0
 
 
 def rho_group(ns, found):
@@ -160,6 +184,10 @@ def split_all(comps, found):
         r = isqrt(n)
         if r * r == n:
             divisor[n] = r
+            continue
+        d = hart(n)
+        if d:
+            divisor[n] = d
         else:
             todo.append(n)
     for i in range(0, len(todo), GROUP):

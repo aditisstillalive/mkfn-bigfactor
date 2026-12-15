@@ -4,7 +4,7 @@ Reads the single <id>.in file from $MAKEFUN_INPUT_DIR (default /input) and
 writes <id>.out to $MAKEFUN_OUTPUT_DIR (default /output).
 """
 import os
-from math import gcd
+from math import gcd, isqrt
 
 # Small primes for trial division.
 SMALL_LIMIT = 1000
@@ -14,9 +14,16 @@ for _i in range(2, 32):
     if _sieve[_i]:
         _sieve[_i * _i::_i] = bytearray(len(range(_i * _i, SMALL_LIMIT, _i)))
 SMALL_PRIMES = [i for i in range(SMALL_LIMIT) if _sieve[i]]
+# One gcd with their product says whether n has any small factor at all.
+PRIMORIAL = 1
+for _p in SMALL_PRIMES:
+    PRIMORIAL *= _p
+# Rho walks run together, this many numbers to one product modulus.
+GROUP = 8
 
 # Miller-Rabin bases proven to decide every n < 2^64 (Jim Sinclair).
 MR_BASES = (2, 325, 9375, 28178, 450775, 9780504, 1795265022)
+MR_SMALL = (2, 3, 5, 7)
 
 
 def is_prime(n):
@@ -28,7 +35,8 @@ def is_prime(n):
     while not d & 1:
         d >>= 1
         s += 1
-    for a in MR_BASES:
+    # Bases 2, 3, 5, 7 decide every n below 3,215,031,751 (and n > 10^6 here).
+    for a in (MR_SMALL if n < 3215031751 else MR_BASES):
         a %= n
         if a == 0:
             continue
@@ -44,9 +52,8 @@ def is_prime(n):
     return True
 
 
-def rho(n):
+def rho(n, c=1):
     """Return a nontrivial factor of the odd composite n (Pollard-Brent)."""
-    c = 1
     while True:
         y = 2
         r = 1
@@ -78,43 +85,117 @@ def rho(n):
         c += 1
 
 
-def factor_large(n, out):
-    """Append the prime factors of n (no factor below SMALL_LIMIT) to out."""
-    stack = [n]
-    while stack:
-        m = stack.pop()
-        if is_prime(m):
-            out.append(m)
-            continue
-        r = int(m ** 0.5)
-        while r * r > m:
-            r -= 1
-        while (r + 1) * (r + 1) <= m:
-            r += 1
-        if r * r == m:
-            stack.append(r)
-            stack.append(r)
-            continue
-        d = rho(m)
-        stack.append(d)
-        stack.append(m // d)
+def rho_group(ns, found):
+    """Pollard-Brent on every odd composite in ns at once, modulo their product.
+
+    By the Chinese remainder theorem one walk mod M = prod(ns) is every
+    number's own walk, so each big-int step advances all of them. A batch's
+    gcd with M names the numbers that split; they leave M. Sets found[n] to a
+    nontrivial divisor of n for each n in ns.
+    """
+    c = 1
+    active = ns
+    M = 1
+    for n in active:
+        M *= n
+    y = 2
+    r = 64
+    q = 1
+    for _ in range(64):
+        y = (y * y + c) % M
+    while active:
+        x = y
+        for _ in range(r):
+            y = (y * y + c) % M
+        k = 0
+        while k < r:
+            ys = y
+            # 64 steps, two per product so q takes one reduction per pair.
+            for _ in range(32):
+                y1 = (y * y + c) % M
+                y = (y1 * y1 + c) % M
+                q = q * (x - y1) * (x - y) % M
+            k += 64
+            g = gcd(q, M)
+            if g == 1:
+                continue
+            keep = []
+            for n in active:
+                d = gcd(g, n)
+                if d == 1:
+                    keep.append(n)
+                    continue
+                if d == n:
+                    # Both primes met inside this batch: step it alone.
+                    xn = x % n
+                    yn = ys % n
+                    for _ in range(64):
+                        yn = (yn * yn + c) % n
+                        d = gcd(xn - yn, n)
+                        if d != 1:
+                            break
+                    if d == n or d == 1:
+                        d = rho(n, c + 1)
+                found[n] = d
+            active = keep
+            if not active:
+                return
+            M = 1
+            for n in active:
+                M *= n
+            y %= M
+            x %= M
+            q %= M
+        r <<= 1
 
 
-def factor(n):
-    out = []
-    for p in SMALL_PRIMES:
-        if p * p > n:
-            break
-        while n % p == 0:
-            out.append(p)
-            n //= p
-    if n > 1:
-        if n < SMALL_LIMIT * SMALL_LIMIT:
-            out.append(n)
+def split_all(comps, found):
+    """Split each odd composite (no factor below SMALL_LIMIT) into primes.
+
+    found maps each composite to its sorted prime factors when done.
+    """
+    divisor = {}
+    todo = []
+    for n in comps:
+        r = isqrt(n)
+        if r * r == n:
+            divisor[n] = r
         else:
-            factor_large(n, out)
-    out.sort()
-    return out
+            todo.append(n)
+    for i in range(0, len(todo), GROUP):
+        rho_group(todo[i:i + GROUP], divisor)
+    nxt = set()
+    for n in comps:
+        d = divisor[n]
+        for m in (d, n // d):
+            if m not in found and m not in nxt and not is_prime(m):
+                nxt.add(m)
+    if nxt:
+        split_all(sorted(nxt), found)
+    for n in comps:
+        d = divisor[n]
+        fs = []
+        for m in (d, n // d):
+            fs.extend(found[m] if m in found else (m,))
+        fs.sort()
+        found[n] = fs
+
+
+def strip_small(n, out):
+    """Move n's prime factors below SMALL_LIMIT to out; return what is left."""
+    g = gcd(n, PRIMORIAL)
+    if g > 1:
+        for p in SMALL_PRIMES:
+            if g % p == 0:
+                n //= p
+                out.append(p)
+                while n % p == 0:
+                    n //= p
+                    out.append(p)
+                g //= p
+                if g == 1:
+                    break
+    return n
 
 
 def main():
@@ -124,12 +205,31 @@ def main():
     with open(os.path.join(in_dir, name), "rb") as fh:
         tokens = fh.read().split()
     count = int(tokens[0])
+    xs = tokens[1:count + 1]
+    small = {}  # token -> (small prime factors, cofactor left)
+    comps = set()
+    for tok in xs:
+        if tok in small:
+            continue
+        out = []
+        n = strip_small(int(tok), out)
+        if n >= SMALL_LIMIT * SMALL_LIMIT and not is_prime(n):
+            comps.add(n)
+        small[tok] = (out, n)
+    found = {}
+    if comps:
+        split_all(sorted(comps), found)
     cache = {}
     lines = []
-    for tok in tokens[1:count + 1]:
+    for tok in xs:
         line = cache.get(tok)
         if line is None:
-            line = " ".join(map(str, factor(int(tok))))
+            out, n = small[tok]
+            if n in found:
+                out = out + found[n]
+            elif n > 1:
+                out = out + [n]
+            line = " ".join(map(str, out))
             cache[tok] = line
         lines.append(line)
     with open(os.path.join(out_dir, name[:-3] + ".out"), "w") as fh:
